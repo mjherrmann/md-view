@@ -4,6 +4,7 @@ import './App.css'
 import { DropZone } from './components/DropZone'
 import { FileLibrary } from './components/FileLibrary'
 import { ImportSummaryToast, type ToastData } from './components/ImportSummaryToast'
+import { MarkdownEditor } from './components/MarkdownEditor'
 import { MarkdownPane } from './components/MarkdownPane'
 import { ResizeHandle } from './components/resize/ResizeHandle'
 import { useResizable } from './components/resize/useResizable'
@@ -16,6 +17,7 @@ import {
   getVersion,
   listVersionsForFile,
   loadFileCurrent,
+  saveEditedVersion,
   versionOrdinalLabel,
 } from './db/schema'
 import { traverseDirectoryTree, type DirectoryNode } from './lib/directoryTraversal'
@@ -50,6 +52,7 @@ export default function App() {
   })
 
   const [markdown, setMarkdown] = useState('')
+  const [rawContent, setRawContent] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [frontMatter, setFrontMatter] = useState<Record<string, unknown> | null>(
     null
@@ -59,6 +62,8 @@ export default function App() {
   const [activeVersionOrdinal, setActiveVersionOrdinal] = useState<string | null>(
     null
   )
+  const [isEditing, setIsEditing] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
   const [libKey, setLibKey] = useState(0)
   const [persistError, setPersistError] = useState<string | null>(null)
   const [useDark, setUseDark] = useState(
@@ -94,11 +99,13 @@ export default function App() {
       versionOrdinal: string | null = null
     ) => {
       const { data, content } = parseMarkdownFile(raw)
+      setRawContent(raw)
       setMarkdown(content.trim() ? content : raw)
       setFileName(name)
       setActiveFileId(fileId)
       setActiveVersionId(versionId)
       setActiveVersionOrdinal(versionOrdinal)
+      setIsEditing(false)
       const keys = Object.keys(data)
       setFrontMatter(keys.length > 0 ? (data as Record<string, unknown>) : null)
     },
@@ -204,11 +211,13 @@ export default function App() {
   const onFileDeletedFromLibrary = useCallback((deletedFileId: number) => {
     if (activeFileId === deletedFileId) {
       setMarkdown('')
+      setRawContent('')
       setFileName(null)
       setActiveFileId(null)
       setActiveVersionId(null)
       setActiveVersionOrdinal(null)
       setFrontMatter(null)
+      setIsEditing(false)
     }
   }, [activeFileId])
 
@@ -294,6 +303,55 @@ export default function App() {
     [activeVersionId, applyRawDocument]
   )
 
+  const onSaveEdit = useCallback(
+    async (updatedRaw: string) => {
+      if (!fileName) return
+      setPersistError(null)
+      if (activeFileId == null) {
+        applyRawDocument(updatedRaw, fileName, null, null, null)
+        return
+      }
+      setIsSaving(true)
+      try {
+        const { file, version, versionOrdinal } = await saveEditedVersion(
+          activeFileId,
+          updatedRaw
+        )
+        applyRawDocument(
+          updatedRaw,
+          file.name,
+          file.id ?? activeFileId,
+          version.id ?? null,
+          versionOrdinal
+        )
+        bumpLibrary()
+      } catch (e) {
+        applyRawDocument(
+          updatedRaw,
+          fileName,
+          activeFileId,
+          activeVersionId,
+          activeVersionOrdinal
+        )
+        setPersistError(
+          e instanceof Error
+            ? e.message
+            : 'Could not save to browser storage (IndexedDB).'
+        )
+      } finally {
+        setIsSaving(false)
+      }
+    },
+    [
+      activeFileId,
+      activeVersionId,
+      activeVersionOrdinal,
+      applyRawDocument,
+      bumpLibrary,
+      fileName,
+    ]
+  )
+
   const fileLine =
     fileName &&
     (activeVersionOrdinal
@@ -303,7 +361,18 @@ export default function App() {
   return (
     <div className="app">
       <header className="app__header">
-        <h1 className="app__title">Markdown viewer</h1>
+        <div className="app__header-row">
+          <h1 className="app__title">Markdown viewer</h1>
+          {fileName && !isEditing && (
+            <button
+              type="button"
+              className="app__edit-btn"
+              onClick={() => setIsEditing(true)}
+            >
+              Edit
+            </button>
+          )}
+        </div>
         {fileName ? (
           <p className="app__file">{fileLine}</p>
         ) : (
@@ -338,23 +407,36 @@ export default function App() {
         />
         <ResizeHandle isDragging={isDragging} isMobile={isMobile} handleProps={handleProps} />
         <DropZone className="app__main" onFiles={onFilesDropped} onDirectories={onDirectoriesDropped}>
-          {frontMatter && (
-            <details className="app__meta">
-              <summary>Front matter (YAML)</summary>
-              <pre className="app__meta-pre">
-                {JSON.stringify(frontMatter, null, 2)}
-              </pre>
-            </details>
-          )}
-          <div className="app__scroll">
-            {markdown ? (
-              <MarkdownPane markdown={markdown} useDarkShiki={useDark} />
-            ) : (
-              <div className="app__empty">
-                Drop one or more documents here to replace this area.
+          {isEditing && fileName ? (
+            <MarkdownEditor
+              key={`${activeFileId ?? 'mem'}-${activeVersionId ?? 'v'}`}
+              initialValue={rawContent}
+              useDarkShiki={useDark}
+              onSave={onSaveEdit}
+              onCancel={() => setIsEditing(false)}
+              isSaving={isSaving}
+            />
+          ) : (
+            <>
+              {frontMatter && (
+                <details className="app__meta">
+                  <summary>Front matter (YAML)</summary>
+                  <pre className="app__meta-pre">
+                    {JSON.stringify(frontMatter, null, 2)}
+                  </pre>
+                </details>
+              )}
+              <div className="app__scroll">
+                {markdown ? (
+                  <MarkdownPane markdown={markdown} useDarkShiki={useDark} />
+                ) : (
+                  <div className="app__empty">
+                    Drop one or more documents here to replace this area.
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
         </DropZone>
       </div>
 
