@@ -4,6 +4,7 @@ import './App.css'
 import { DropZone } from './components/DropZone'
 import { FileLibrary } from './components/FileLibrary'
 import { ImportSummaryToast, type ToastData } from './components/ImportSummaryToast'
+import { MarkdownEditor } from './components/MarkdownEditor'
 import { MarkdownPane } from './components/MarkdownPane'
 import { ResizeHandle } from './components/resize/ResizeHandle'
 import { useResizable } from './components/resize/useResizable'
@@ -16,6 +17,7 @@ import {
   getVersion,
   listVersionsForFile,
   loadFileCurrent,
+  saveEditedVersion,
   versionOrdinalLabel,
 } from './db/schema'
 import { traverseDirectoryTree, type DirectoryNode } from './lib/directoryTraversal'
@@ -50,6 +52,7 @@ export default function App() {
   })
 
   const [markdown, setMarkdown] = useState('')
+  const [rawMarkdown, setRawMarkdown] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [frontMatter, setFrontMatter] = useState<Record<string, unknown> | null>(
     null
@@ -59,6 +62,10 @@ export default function App() {
   const [activeVersionOrdinal, setActiveVersionOrdinal] = useState<string | null>(
     null
   )
+  const [isEditing, setIsEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [showPreview, setShowPreview] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
   const [libKey, setLibKey] = useState(0)
   const [persistError, setPersistError] = useState<string | null>(null)
   const [useDark, setUseDark] = useState(
@@ -94,11 +101,14 @@ export default function App() {
       versionOrdinal: string | null = null
     ) => {
       const { data, content } = parseMarkdownFile(raw)
+      setRawMarkdown(raw)
       setMarkdown(content.trim() ? content : raw)
       setFileName(name)
       setActiveFileId(fileId)
       setActiveVersionId(versionId)
       setActiveVersionOrdinal(versionOrdinal)
+      setIsEditing(false)
+      setDraft('')
       const keys = Object.keys(data)
       setFrontMatter(keys.length > 0 ? (data as Record<string, unknown>) : null)
     },
@@ -204,11 +214,14 @@ export default function App() {
   const onFileDeletedFromLibrary = useCallback((deletedFileId: number) => {
     if (activeFileId === deletedFileId) {
       setMarkdown('')
+      setRawMarkdown('')
       setFileName(null)
       setActiveFileId(null)
       setActiveVersionId(null)
       setActiveVersionOrdinal(null)
       setFrontMatter(null)
+      setIsEditing(false)
+      setDraft('')
     }
   }, [activeFileId])
 
@@ -294,6 +307,62 @@ export default function App() {
     [activeVersionId, applyRawDocument]
   )
 
+  const hasUnsavedChanges = isEditing && draft !== rawMarkdown
+
+  const handleStartEdit = useCallback(() => {
+    setDraft(rawMarkdown)
+    setIsEditing(true)
+  }, [rawMarkdown])
+
+  const handleCancelEdit = useCallback(() => {
+    setIsEditing(false)
+    setDraft('')
+  }, [])
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!fileName || isSaving) {
+      return
+    }
+    setPersistError(null)
+    if (activeFileId == null) {
+      applyRawDocument(draft, fileName, null, null, null)
+      return
+    }
+    setIsSaving(true)
+    try {
+      const { file, version, versionOrdinal } = await saveEditedVersion(
+        activeFileId,
+        draft
+      )
+      applyRawDocument(
+        draft,
+        file.name,
+        file.id ?? activeFileId,
+        version.id ?? null,
+        versionOrdinal
+      )
+      bumpLibrary()
+    } catch (e) {
+      applyRawDocument(draft, fileName, activeFileId, activeVersionId, activeVersionOrdinal)
+      setPersistError(
+        e instanceof Error
+          ? e.message
+          : 'Could not save to browser storage (IndexedDB).'
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }, [
+    activeFileId,
+    activeVersionId,
+    activeVersionOrdinal,
+    applyRawDocument,
+    bumpLibrary,
+    draft,
+    fileName,
+    isSaving,
+  ])
+
   const fileLine =
     fileName &&
     (activeVersionOrdinal
@@ -303,19 +372,68 @@ export default function App() {
   return (
     <div className="app">
       <header className="app__header">
-        <h1 className="app__title">Markdown viewer</h1>
-        {fileName ? (
-          <p className="app__file">{fileLine}</p>
-        ) : (
-          <>
-            <p className="app__hint">Drop one or more .md / .txt files to render</p>
-            <p className="app__hint app__hint--sub">
-              Drops become new entries in the “Dropped” group. Drag a file onto another
-              group: if the same filename exists there, versions merge. Drag a version row
-              to Ungrouped or a group to split it into its own file.
-            </p>
-          </>
-        )}
+        <div className="app__header-top">
+          <div>
+            <h1 className="app__title">Markdown viewer</h1>
+            {fileName ? (
+              <p className="app__file">
+                {fileLine}
+                {hasUnsavedChanges && (
+                  <span className="app__unsaved"> · Unsaved changes</span>
+                )}
+              </p>
+            ) : (
+              <>
+                <p className="app__hint">Drop one or more .md / .txt files to render</p>
+                <p className="app__hint app__hint--sub">
+                  Drops become new entries in the “Dropped” group. Drag a file onto another
+                  group: if the same filename exists there, versions merge. Drag a version row
+                  to Ungrouped or a group to split it into its own file.
+                </p>
+              </>
+            )}
+          </div>
+          {fileName && (
+            <div className="app__actions">
+              {isEditing ? (
+                <>
+                  <button
+                    type="button"
+                    className="app__btn"
+                    onClick={() => setShowPreview((p) => !p)}
+                    aria-pressed={showPreview}
+                  >
+                    {showPreview ? 'Hide preview' : 'Split preview'}
+                  </button>
+                  <button
+                    type="button"
+                    className="app__btn app__btn--primary"
+                    onClick={handleSaveEdit}
+                    disabled={!hasUnsavedChanges || isSaving}
+                  >
+                    {isSaving ? 'Saving…' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    className="app__btn"
+                    onClick={handleCancelEdit}
+                    disabled={isSaving}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="app__btn"
+                  onClick={handleStartEdit}
+                >
+                  Edit
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         {persistError && (
           <p className="app__warn" role="status">
             {persistError} — viewing still works.
@@ -338,7 +456,7 @@ export default function App() {
         />
         <ResizeHandle isDragging={isDragging} isMobile={isMobile} handleProps={handleProps} />
         <DropZone className="app__main" onFiles={onFilesDropped} onDirectories={onDirectoriesDropped}>
-          {frontMatter && (
+          {!isEditing && frontMatter && (
             <details className="app__meta">
               <summary>Front matter (YAML)</summary>
               <pre className="app__meta-pre">
@@ -346,15 +464,28 @@ export default function App() {
               </pre>
             </details>
           )}
-          <div className="app__scroll">
-            {markdown ? (
-              <MarkdownPane markdown={markdown} useDarkShiki={useDark} />
-            ) : (
-              <div className="app__empty">
-                Drop one or more documents here to replace this area.
-              </div>
-            )}
-          </div>
+          {isEditing ? (
+            <MarkdownEditor
+              value={draft}
+              onChange={setDraft}
+              onSave={handleSaveEdit}
+              onCancel={handleCancelEdit}
+              useDarkShiki={useDark}
+              showPreview={showPreview}
+              isSaving={isSaving}
+              hasChanges={hasUnsavedChanges}
+            />
+          ) : (
+            <div className="app__scroll">
+              {markdown ? (
+                <MarkdownPane markdown={markdown} useDarkShiki={useDark} />
+              ) : (
+                <div className="app__empty">
+                  Drop one or more documents here to replace this area.
+                </div>
+              )}
+            </div>
+          )}
         </DropZone>
       </div>
 
