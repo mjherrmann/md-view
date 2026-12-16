@@ -12,7 +12,7 @@ export interface FileRecord {
   groupPlacement: GroupPlacement
 }
 
-export type VersionSource = 'drop' | 'restore' | 'library' | 'split'
+export type VersionSource = 'drop' | 'restore' | 'library' | 'split' | 'edit'
 
 export interface VersionRecord {
   id?: number
@@ -842,4 +842,43 @@ export function versionOrdinalLabel(
     return null
   }
   return `v${idx + 1}`
+}
+
+/**
+ * Save edited markdown content as a new version for an existing file.
+ */
+export async function saveEditedVersion(
+  fileId: number,
+  content: string
+): Promise<{ file: FileRecord; version: VersionRecord; versionOrdinal: string }> {
+  return await db.transaction('rw', [db.files, db.versions], async () => {
+    const existing = await db.files.get(fileId)
+    if (!existing) {
+      throw new Error('File not found.')
+    }
+
+    const now = Date.now()
+    const versionId = (await db.versions.add({
+      fileId,
+      content,
+      createdAt: now,
+      source: 'edit',
+    })) as number
+
+    await db.files.update(fileId, {
+      currentVersionId: versionId,
+      updatedAt: now,
+    })
+
+    const file = (await db.files.get(fileId))!
+    const version = (await db.versions.get(versionId))!
+    const allVersions = await db.versions
+      .where('fileId')
+      .equals(fileId)
+      .sortBy('createdAt')
+    const orderedNewestFirst = allVersions.slice().reverse()
+    const versionOrdinal = versionOrdinalLabel(versionId, orderedNewestFirst) ?? 'v1'
+
+    return { file, version, versionOrdinal }
+  })
 }

@@ -1122,3 +1122,121 @@
 .import-toast__message {
   white-space: nowrap;
 }
+
+/* —— Header edit controls & Markdown editor —— */
+.app__header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.app__unsaved {
+  color: #b45f06;
+  font-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  .app__unsaved {
+    color: #d4a256;
+  }
+}
+
+.app__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.app__btn {
+  padding: 0.3rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.app__btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--border) 35%, var(--panel));
+}
+
+.app__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.app__btn--primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.app__btn--primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.md-editor {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  width: 100%;
+}
+
+.md-editor--split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+@media (max-width: 768px) {
+  .md-editor--split {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+}
+
+.md-editor__pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.md-editor__pane--input {
+  flex: 1;
+}
+
+.md-editor__pane--preview {
+  overflow: auto;
+  padding: 1.25rem 1.5rem 2.5rem;
+  border-left: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .md-editor__pane--preview {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+}
+
+.md-editor__textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 16rem;
+  padding: 1.25rem 1.5rem;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font-family:
+    ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  tab-size: 2;
+}
